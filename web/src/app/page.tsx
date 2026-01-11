@@ -1,65 +1,147 @@
-import Image from "next/image";
+"use client";
+
+import { useEffect, useRef, useState } from "react";
+
+type LayerResponse = {
+  ok: boolean;
+  layer: number;
+  grid: number;
+  bits: string; // base64
+};
+
+function base64ToBytes(b64: string): Uint8Array {
+  const bin = atob(b64);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  return bytes;
+}
+
+function isBroken(bytes: Uint8Array, index: number): boolean {
+  const byteIndex = index >> 3; // /8
+  const bitIndex = index & 7;   // %8
+  return (bytes[byteIndex] & (1 << bitIndex)) !== 0;
+}
 
 export default function Home() {
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const [layer, setLayer] = useState<number>(0);
+  const [grid, setGrid] = useState<number>(128);
+  const [bits, setBits] = useState<Uint8Array | null>(null);
+  const [status, setStatus] = useState<string>("loading...");
+
+  async function loadLayer() {
+    try {
+      const res = await fetch("/api/layer", { cache: "no-store" });
+      const data = (await res.json()) as LayerResponse;
+      if (!data.ok) throw new Error("api/layer not ok");
+
+      setLayer(data.layer);
+      setGrid(data.grid);
+      setBits(base64ToBytes(data.bits));
+      setStatus("online");
+    } catch (e) {
+      setStatus("error loading layer");
+    }
+  }
+
+  function draw() {
+    const canvas = canvasRef.current;
+    if (!canvas || !bits) return;
+
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+
+    const W = canvas.width;
+    const H = canvas.height;
+
+    // background
+    ctx.clearRect(0, 0, W, H);
+
+    const cellSize = Math.floor(Math.min(W, H) / grid);
+    const offsetX = Math.floor((W - cellSize * grid) / 2);
+    const offsetY = Math.floor((H - cellSize * grid) / 2);
+
+    // draw cells
+    for (let y = 0; y < grid; y++) {
+      for (let x = 0; x < grid; x++) {
+        const index = y * grid + x;
+        const broken = isBroken(bits, index);
+
+        // intact = light, broken = dark (no fancy colors yet)
+        ctx.fillStyle = broken ? "#111" : "#ddd";
+        ctx.fillRect(offsetX + x * cellSize, offsetY + y * cellSize, cellSize, cellSize);
+      }
+    }
+  }
+
+  async function hit(x: number, y: number) {
+    try {
+      await fetch("/api/hit", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ x, y }),
+      });
+      await loadLayer();
+    } catch {
+      // ignore
+    }
+  }
+
+  function onClick(e: React.MouseEvent<HTMLCanvasElement>) {
+    const canvas = canvasRef.current;
+    if (!canvas || !bits) return;
+
+    const rect = canvas.getBoundingClientRect();
+    const cx = e.clientX - rect.left;
+    const cy = e.clientY - rect.top;
+
+    const cellSize = Math.floor(Math.min(canvas.width, canvas.height) / grid);
+    const offsetX = Math.floor((canvas.width - cellSize * grid) / 2);
+    const offsetY = Math.floor((canvas.height - cellSize * grid) / 2);
+
+    const x = Math.floor((cx * (canvas.width / rect.width) - offsetX) / cellSize);
+    const y = Math.floor((cy * (canvas.height / rect.height) - offsetY) / cellSize);
+
+    if (x < 0 || y < 0 || x >= grid || y >= grid) return;
+
+    hit(x, y);
+  }
+
+  useEffect(() => {
+    loadLayer();
+
+    // polling so multiple people see changes
+    const t = setInterval(loadLayer, 1000);
+    return () => clearInterval(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
+    draw();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [bits, grid]);
+
   return (
-    <div className="flex min-h-screen items-center justify-center bg-zinc-50 font-sans dark:bg-black">
-      <main className="flex min-h-screen w-full max-w-3xl flex-col items-center justify-between py-32 px-16 bg-white dark:bg-black sm:items-start">
-        <Image
-          className="dark:invert"
-          src="/next.svg"
-          alt="Next.js logo"
-          width={100}
-          height={20}
-          priority
+    <main className="min-h-screen bg-black text-white flex flex-col items-center gap-4 p-6">
+      <div className="w-full max-w-4xl flex items-baseline justify-between">
+        <h1 className="text-3xl font-bold">thecube</h1>
+        <div className="text-sm opacity-80">
+          status: {status} • layer: {layer}
+        </div>
+      </div>
+
+      <div className="w-full max-w-4xl rounded-xl border border-white/10 bg-white/5 p-4">
+        <canvas
+          ref={canvasRef}
+          width={900}
+          height={900}
+          onClick={onClick}
+          className="w-full h-auto rounded-lg cursor-crosshair"
         />
-        <div className="flex flex-col items-center gap-6 text-center sm:items-start sm:text-left">
-          <h1 className="max-w-xs text-3xl font-semibold leading-10 tracking-tight text-black dark:text-zinc-50">
-            To get started, edit the page.tsx file.
-          </h1>
-          <p className="max-w-md text-lg leading-8 text-zinc-600 dark:text-zinc-400">
-            Looking for a starting point or more instructions? Head over to{" "}
-            <a
-              href="https://vercel.com/templates?framework=next.js&utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
-            >
-              Templates
-            </a>{" "}
-            or the{" "}
-            <a
-              href="https://nextjs.org/learn?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
-            >
-              Learning
-            </a>{" "}
-            center.
-          </p>
+        <div className="mt-3 text-sm opacity-70">
+          Click blocks to break them. Refresh / open on another device to see shared progress.
         </div>
-        <div className="flex flex-col gap-4 text-base font-medium sm:flex-row">
-          <a
-            className="flex h-12 w-full items-center justify-center gap-2 rounded-full bg-foreground px-5 text-background transition-colors hover:bg-[#383838] dark:hover:bg-[#ccc] md:w-[158px]"
-            href="https://vercel.com/new?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            <Image
-              className="dark:invert"
-              src="/vercel.svg"
-              alt="Vercel logomark"
-              width={16}
-              height={16}
-            />
-            Deploy Now
-          </a>
-          <a
-            className="flex h-12 w-full items-center justify-center rounded-full border border-solid border-black/[.08] px-5 transition-colors hover:border-transparent hover:bg-black/[.04] dark:border-white/[.145] dark:hover:bg-[#1a1a1a] md:w-[158px]"
-            href="https://nextjs.org/docs?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            Documentation
-          </a>
-        </div>
-      </main>
-    </div>
+      </div>
+    </main>
   );
 }

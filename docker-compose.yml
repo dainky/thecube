@@ -1,0 +1,24 @@
+services:
+  thecube-postgres:
+    image: postgres:16
+    container_name: thecube-postgres
+    environment:
+      POSTGRES_USER: thecube
+      POSTGRES_PASSWORD: thecube_password
+      POSTGRES_DB: thecube
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+
+  thecube-redis:
+    image: redis:7
+    container_name: thecube-redis
+    ports:
+      - "6379:6379"
+    volumes:
+      - redisdata:/data
+
+volumes:
+  pgdata:
+  redisdata:
